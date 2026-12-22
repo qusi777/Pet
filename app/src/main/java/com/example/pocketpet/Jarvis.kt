@@ -40,6 +40,7 @@ object Jarvis {
     private var tts: TextToSpeech? = null
     private var ready = false
     private var inited = false
+    private var pendingSpeech: String? = null
     private val main = Handler(Looper.getMainLooper())
     private val history = ArrayList<Pair<String, String>>()
 
@@ -95,13 +96,22 @@ object Jarvis {
         } catch (e: Exception) {}
         tts = TextToSpeech(app) { st ->
             if (st == TextToSpeech.SUCCESS) {
-                tts?.setLanguage(Locale.UK)
+                val language = tts?.setLanguage(Locale.getDefault())
+                if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts?.setLanguage(Locale.UK)
+                }
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) { jState(3) }
                     override fun onDone(utteranceId: String?) { jState(0) }
                     override fun onError(utteranceId: String?) { jState(0) }
                 })
                 ready = true
+                pendingSpeech?.let {
+                    pendingSpeech = null
+                    speak(app, it)
+                }
+            } else {
+                inited = false
             }
         }
     }
@@ -109,11 +119,18 @@ object Jarvis {
     private fun jState(n: Int) { main.post { PetService.instance?.setJState(n) } }
 
     fun speak(c: Context, text: String) {
-        if (!Util.prefs(c).getBoolean("voice", true) || !ready) return
+        if (!Util.prefs(c).getBoolean("voice", true)) return
+        if (!ready) {
+            pendingSpeech = text
+            return
+        }
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
     }
 
-    fun stopSpeaking() { tts?.stop() }
+    fun stopSpeaking() {
+        pendingSpeech = null
+        tts?.stop()
+    }
 
     // ---------------- entry point ----------------
     fun handle(c: Context, raw: String, depth: Int = 0, cb: (String) -> Unit) {
@@ -471,59 +488,89 @@ object Jarvis {
             "Battery is at $b percent${if (chg) " and charging" else ""}. $noteLine ${Util.rids(c).size} reminders pending."
     }
 
-    // ---------------- Claude brain ----------------
+    // ---------------- Gemini AI ----------------
     fun tokenLine(c: Context): String {
         val p = Util.prefs(c)
         val today = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-        if (p.getString("tok_day", "") != today) return "Claude tokens today: 0 in / 0 out"
-        return "Claude tokens today: ${p.getLong("tok_in", 0)} in / ${p.getLong("tok_out", 0)} out"
+        if (p.getString("gemini_tok_day", "") != today) return "Gemini tokens today: 0 in / 0 out"
+        return "Gemini tokens today: ${p.getLong("gemini_tok_in", 0)} in / ${p.getLong("gemini_tok_out", 0)} out"
     }
 
     private fun addTokens(c: Context, i: Long, o: Long) {
         val p = Util.prefs(c)
         val today = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-        val reset = p.getString("tok_day", "") != today
-        p.edit().putString("tok_day", today)
-            .putLong("tok_in", (if (reset) 0L else p.getLong("tok_in", 0)) + i)
-            .putLong("tok_out", (if (reset) 0L else p.getLong("tok_out", 0)) + o).apply()
+        val reset = p.getString("gemini_tok_day", "") != today
+        p.edit().putString("gemini_tok_day", today)
+            .putLong("gemini_tok_in", (if (reset) 0L else p.getLong("gemini_tok_in", 0)) + i)
+            .putLong("gemini_tok_out", (if (reset) 0L else p.getLong("gemini_tok_out", 0)) + o).apply()
     }
 
     private fun ask(c: Context, q: String, done: (String) -> Unit) {
         val p = Util.prefs(c)
-        val key = (p.getString("apikey", "") ?: "").trim()
+        val key = Util.geminiKey(c).trim()
         if (key.isEmpty()) {
             if (Regex("^(what|who|when|where|how|why|is|are|does|do|can)\\b").containsMatchIn(q.lowercase())) { webSearch(c, q); done("Searching the web for that.") }
-            else done("Sorry ${user(c)}, I didn't get that. Add a Claude API key in the app and I can answer anything.")
+            else done("Sorry ${user(c)}, I didn't get that. Add a Gemini API key in the app to enable AI answers.")
             return
         }
-        val model = (p.getString("model", "") ?: "").ifBlank { "claude-haiku-5-5" }
+        val model = (p.getString("gemini_model", "") ?: "").ifBlank { "gemini-2.5-flash" }
+        if (!Regex("^[A-Za-z0-9._-]+$").matches(model)) {
+            done("The Gemini model name is invalid.")
+            return
+        }
         Thread {
             var out = ""
             val reply = try {
-                val msgs = JSONArray()
-                history.forEach { (r, t) -> msgs.put(JSONObject().put("role", r).put("content", t)) }
-                msgs.put(JSONObject().put("role", "user").put("content", q))
-                val body = JSONObject().put("model", model).put("max_tokens", 300).put("system", SYS).put("messages", msgs)
-                val con = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
-                con.requestMethod = "POST"; con.connectTimeout = 15000; con.readTimeout = 30000; con.doOutput = true
-                con.setRequestProperty("x-api-key", key)
-                con.setRequestProperty("anthropic-version", "2023-06-01")
-                con.setRequestProperty("content-type", "application/json")
-                con.outputStream.use { it.write(body.toString().toByteArray()) }
-                val code = con.responseCode
-                val txt = (if (code in 200..299) con.inputStream else con.errorStream).bufferedReader().readText()
+                val contents = JSONArray()
+                history.forEach { (role, text) ->
+                    contents.put(JSONObject()
+                        .put("role", if (role == "assistant") "model" else "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", text))))
+                }
+                contents.put(JSONObject().put("role", "user")
+                    .put("parts", JSONArray().put(JSONObject().put("text", q))))
+                val body = JSONObject()
+                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYS))))
+                    .put("contents", contents)
+                    .put("generationConfig", JSONObject().put("maxOutputTokens", 300))
+                val con = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                    .openConnection() as HttpURLConnection
+                val (code, txt) = try {
+                    con.requestMethod = "POST"
+                    con.connectTimeout = 15000
+                    con.readTimeout = 30000
+                    con.doOutput = true
+                    con.setRequestProperty("x-goog-api-key", key)
+                    con.setRequestProperty("content-type", "application/json")
+                    con.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                    val responseCode = con.responseCode
+                    val responseText = (if (responseCode in 200..299) con.inputStream else con.errorStream)
+                        ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    responseCode to responseText
+                } finally {
+                    con.disconnect()
+                }
                 when {
-                    code == 401 -> "My API key was rejected."
-                    code == 429 -> "I'm rate limited. Try again in a moment."
-                    code !in 200..299 -> "The API returned error $code."
+                    code == 401 || code == 403 -> "Gemini rejected the API key or access."
+                    code == 429 -> "Gemini's quota is temporarily unavailable. Try again later."
+                    code !in 200..299 -> "Gemini returned error $code."
                     else -> {
                         val j = JSONObject(txt)
-                        j.optJSONObject("usage")?.let { addTokens(c, it.optLong("input_tokens"), it.optLong("output_tokens")) }
-                        val arr = j.getJSONArray("content")
-                        for (k in 0 until arr.length()) { val b = arr.getJSONObject(k); if (b.optString("type") == "text") out += b.optString("text") }
+                        j.optJSONObject("usageMetadata")?.let {
+                            addTokens(c, it.optLong("promptTokenCount"), it.optLong("candidatesTokenCount"))
+                        }
+                        val parts = j.optJSONArray("candidates")?.optJSONObject(0)
+                            ?.optJSONObject("content")?.optJSONArray("parts")
+                        if (parts != null) {
+                            for (k in 0 until parts.length()) {
+                                val text = parts.optJSONObject(k)?.optString("text").orEmpty()
+                                if (text.isNotBlank()) out += text
+                            }
+                        }
                         out = out.trim()
-                        if (out.isEmpty()) "I have nothing to say to that." else {
-                            history.add("user" to q); history.add("assistant" to out)
+                        if (out.isEmpty()) "Gemini returned no text response." else {
+                            history.add("user" to q)
+                            history.add("assistant" to out)
                             while (history.size > 8) { history.removeAt(0); history.removeAt(0) }
                             out
                         }

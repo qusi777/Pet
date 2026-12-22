@@ -7,17 +7,18 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.INTERNET"/>
-    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN"/>
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
-        <intent><action android:name="android.speech.RecognitionService"/></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
-    <application android:label="PocketPet" android:theme="@android:style/Theme.DeviceDefault.Light">
+    <application android:label="PocketPet" android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:theme="@android:style/Theme.DeviceDefault.Light">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -25,14 +26,25 @@
             </intent-filter>
         </activity>
         <activity android:name=".VoiceActivity" android:exported="false"
-            android:theme="@android:style/Theme.DeviceDefault.Dialog"
-            android:windowSoftInputMode="stateHidden|adjustResize" android:excludeFromRecents="true"/>
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" android:excludeFromRecents="true"/>
         <activity android:name=".InputActivity" android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.Light.Dialog"
             android:windowSoftInputMode="stateVisible" android:excludeFromRecents="true"/>
         <activity android:name=".AppsActivity" android:exported="false" android:excludeFromRecents="true"/>
         <service android:name=".PetService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="floating assistant overlay"/>
+        </service>
+        <service android:name=".JarvisVoiceInteractionService" android:exported="true"
+            android:label="Jarvis" android:icon="@drawable/ic_jarvis"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionService"/></intent-filter>
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/jarvis_voice_interaction"/>
+        </service>
+        <service android:name=".JarvisVoiceInteractionSessionService" android:exported="true"
+            android:label="Jarvis" android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionSessionService"/></intent-filter>
         </service>
         <service android:name=".PetNotifListener" android:exported="true"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

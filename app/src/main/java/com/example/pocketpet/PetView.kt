@@ -40,19 +40,41 @@ class PetView(c: Context) : View(c) {
     var walking = false
     private var phase = 0f
     private var jump = 0f
+    private var jumpAnimator: ValueAnimator? = null
+    private val floatAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
+        duration = 1400
+        repeatCount = ValueAnimator.INFINITE
+        interpolator = LinearInterpolator()
+        addUpdateListener { phase = it.animatedValue as Float; invalidate() }
+    }
 
-    init {
-        ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
-            duration = 1400; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
-            addUpdateListener { phase = it.animatedValue as Float; invalidate() }
-        }.start()
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!floatAnimator.isStarted) floatAnimator.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        floatAnimator.cancel()
+        jumpAnimator?.cancel()
+        jumpAnimator = null
+        jump = 0f
+        super.onDetachedFromWindow()
     }
 
     fun hop() {
-        ValueAnimator.ofFloat(0f, 1f).apply {
+        if (!isAttachedToWindow) return
+        jumpAnimator?.cancel()
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 420
             addUpdateListener { jump = sin(it.animatedFraction * Math.PI).toFloat() * 28f; invalidate() }
-        }.start()
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (jumpAnimator === animation) jumpAnimator = null
+                }
+            })
+        }
+        jumpAnimator = animator
+        animator.start()
     }
 
     fun poke() {

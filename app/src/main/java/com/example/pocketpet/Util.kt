@@ -6,6 +6,28 @@ import android.os.SystemClock
 
 object Util {
     fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("pet", Context.MODE_PRIVATE)
+    private fun geminiPrefs(c: Context): SharedPreferences =
+        c.getSharedPreferences("gemini_credentials", Context.MODE_PRIVATE)
+
+    fun geminiKey(c: Context): String {
+        val secure = geminiPrefs(c)
+        val stored = secure.getString("key", null)
+        if (stored != null) {
+            prefs(c).edit().remove("gemini_key").remove("apikey").apply()
+            return stored
+        }
+
+        val legacy = prefs(c).getString("gemini_key", "") ?: ""
+        if (legacy.isNotEmpty()) secure.edit().putString("key", legacy).apply()
+        prefs(c).edit().remove("gemini_key").remove("apikey").apply()
+        return legacy
+    }
+
+    fun saveGeminiKey(c: Context, key: String) {
+        geminiPrefs(c).edit().putString("key", key).apply()
+        prefs(c).edit().remove("gemini_key").remove("apikey").apply()
+    }
+
     fun notes(c: Context): MutableList<String> =
         (prefs(c).getString("notes", "") ?: "").split("\n").filter { it.isNotBlank() }.toMutableList()
     fun saveNotes(c: Context, l: List<String>) { prefs(c).edit().putString("notes", l.joinToString("\n")).apply() }
