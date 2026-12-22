@@ -42,15 +42,6 @@ class VoiceActivity : Activity() {
             setBackgroundColor(backgroundColor)
         }
 
-        override fun onNewIntent(intent: Intent) {
-            super.onNewIntent(intent)
-            setIntent(intent)
-            input.post {
-                input.requestFocus()
-                getSystemService(InputMethodManager::class.java)
-                    .showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
-            }
-        }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -179,6 +170,16 @@ class VoiceActivity : Activity() {
         root.addView(keyboardActions)
         setContentView(root)
 
+        input.post {
+            input.requestFocus()
+            getSystemService(InputMethodManager::class.java)
+                .showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
         input.post {
             input.requestFocus()
             getSystemService(InputMethodManager::class.java)
