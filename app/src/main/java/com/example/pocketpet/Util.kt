@@ -21,13 +21,13 @@ object Util {
     }
 
     // alarm survives pet service being killed
-    fun schedule(c: Context, msg: String, minutes: Int, repeat: Int = 0, idIn: Int = -1) {
+    fun schedule(c: Context, msg: String, minutes: Int, repeat: Int = 0, idIn: Int = -1, delayMs: Long = -1L) {
         val am = c.getSystemService(AlarmManager::class.java)
         val id = if (idIn >= 0) idIn else (System.currentTimeMillis() % 100000).toInt() + 10
         val pi = PendingIntent.getBroadcast(c, id,
             Intent(c, ReminderReceiver::class.java).putExtra("msg", msg).putExtra("id", id).putExtra("repeat", repeat),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + minutes * 60_000L, pi)
+        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + (if (delayMs >= 0) delayMs else minutes * 60_000L), pi)
         val ids = rids(c).toMutableSet(); ids.add(id.toString())
         prefs(c).edit().putStringSet("rids", ids).apply()
     }

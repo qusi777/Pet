@@ -21,6 +21,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.random.Random
 
@@ -41,7 +44,7 @@ class PetService : Service() {
     private val accNames = listOf("none", "bow", "party hat", "glasses", "crown")
     private val sizes = floatArrayOf(0.75f, 1f, 1.3f)
     private val alphas = floatArrayOf(1f, 0.7f, 0.4f)
-    private val dblNames = listOf("open menu", "flashlight", "play/pause music", "first pinned app")
+    private val dblNames = listOf("open menu", "flashlight", "play/pause music", "first pinned app", "Jarvis voice")
     private val tips = listOf(
         "Weird lag? Restart phone once a week.",
         "Dark mode saves battery on OLED screens.",
@@ -60,7 +63,9 @@ class PetService : Service() {
     private var xp = 0
     private var sleeping = false
     private var dragging = false
-    private var torchOn = false
+    private var torchOn: Boolean
+        get() = Jarvis.torchOn
+        set(v) { Jarvis.torchOn = v }
     private var lastCry = 0L
     private var lastPeek = 0L
     private var lastWater = 0L
@@ -118,12 +123,13 @@ class PetService : Service() {
         root.setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE && menuBox.visibility == View.VISIBLE) closeMenu(); false }
         bubble.setOnClickListener { h.removeCallbacks(hideBubble); hideBubble.run() }
         root.alpha = alphas[prefs.getInt("alpha", 0).coerceIn(0, alphas.size - 1)]
+        Jarvis.init(applicationContext); applyStyle()
         registerReceiver(power, IntentFilter(Intent.ACTION_POWER_CONNECTED))
-        say("Hi! I am $petName. Hold me for menu.")
+        say(if (jv) "Jarvis online. Tap me and speak." else "Hi! I am $petName. Hold me for menu.")
         fall(); walk.run(); tick.run()
     }
 
-    private fun rounded(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 32f; setStroke(2, Color.LTGRAY) }
+    private fun rounded(color: Int, stroke: Int = Color.LTGRAY) = GradientDrawable().apply { setColor(color); cornerRadius = 32f; setStroke(2, stroke) }
     private fun upd() { if (root.isAttachedToWindow) wm.updateViewLayout(root, lp) }
     private fun save() = prefs.edit().putFloat("hunger", hunger).putFloat("joy", joy).putFloat("energy", energy).putInt("xp", xp).apply()
 
@@ -168,7 +174,7 @@ class PetService : Service() {
 
     private fun fall() {
         falling?.cancel()
-        if (lp.y <= floor()) return
+        if (jv || lp.y <= floor()) return
         falling = ValueAnimator.ofInt(lp.y, floor()).apply {
             duration = 450; interpolator = AccelerateInterpolator()
             addUpdateListener { lp.y = it.animatedValue as Int; upd() }
@@ -188,6 +194,7 @@ class PetService : Service() {
             0 -> showMenu("main")
             1 -> torch()
             2 -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            4 -> openVoice()
             else -> {
                 val p = Util.pinned(this).firstOrNull()
                 val i = if (p != null) packageManager.getLaunchIntentForPackage(p) else null
@@ -198,8 +205,9 @@ class PetService : Service() {
 
     private fun tap() {
         val t = SystemClock.elapsedRealtime()
-        if (t - lastTap < 350) { lastTap = 0; doubleTap(); return }
+        if (t - lastTap < 350) { lastTap = 0; h.removeCallbacks(listenRun); doubleTap(); return }
         lastTap = t
+        if (jv) { h.postDelayed(listenRun, 340); return }
         if (sleeping) { setSleep(false); return }
         pet.poke(); joy = minOf(100f, joy + 2f); addXp(1)
         say(when {
@@ -211,7 +219,8 @@ class PetService : Service() {
         })
     }
 
-    private fun say(t: String, ms: Long = 3500) {
+    fun say(t: String, ms: Long = 3500) {
+        styleBubble()
         bubble.text = t; bubble.visibility = View.VISIBLE; clamp()
         h.removeCallbacks(hideBubble); h.postDelayed(hideBubble, ms)
     }
@@ -229,7 +238,7 @@ class PetService : Service() {
     // ---------- pet actions ----------
     private fun addXp(n: Int) { val old = level; xp += n; if (level > old) say("Level up! Lv $level ✨") }
 
-    private fun feed() {
+    fun feed() {
         if (sleeping) setSleep(false)
         if (hunger > 95f) { say("I'm full!"); return }
         hunger = minOf(100f, hunger + 30f); joy = minOf(100f, joy + 3f); addXp(3)
@@ -237,7 +246,7 @@ class PetService : Service() {
         h.postDelayed({ if (pet.mood == Mood.EAT) pet.mood = Mood.HAPPY }, 2500)
     }
 
-    private fun play() {
+    fun play() {
         if (sleeping) { say("Zzz... let me sleep"); return }
         if (energy < 15f) { say("Too tired..."); return }
         joy = minOf(100f, joy + 20f); energy = maxOf(0f, energy - 10f); hunger = maxOf(0f, hunger - 5f); addXp(4)
@@ -246,13 +255,13 @@ class PetService : Service() {
         h.postDelayed({ if (pet.mood == Mood.LOVE) pet.mood = Mood.HAPPY }, 1800)
     }
 
-    private fun setSleep(s: Boolean, quiet: Boolean = false) {
+    fun setSleep(s: Boolean, quiet: Boolean = false) {
         if (!s && !quiet && quietNow()) quietAwake = true
         sleeping = s; pet.walking = false; pet.mood = if (s) Mood.SLEEPY else Mood.HAPPY
         if (!quiet) say(if (s) "Zzz..." else "Yawn... hi!")
     }
 
-    private fun startFocus(min: Int) {
+    fun startFocus(min: Int) {
         focusUntil = SystemClock.elapsedRealtime() + min * 60_000L
         Util.schedule(this, "Focus session done! 🎉 Take a break.", min)
         pet.mood = Mood.WORK; say("Focus $min min. I stay quiet.")
@@ -266,7 +275,7 @@ class PetService : Service() {
     }
 
     private val unhide = Runnable { root.visibility = View.VISIBLE; say("I'm back!") }
-    private fun hideFor(min: Int) { closeMenu(); root.visibility = View.INVISIBLE; h.postDelayed(unhide, min * 60_000L) }
+    fun hideFor(min: Int) { closeMenu(); root.visibility = View.INVISIBLE; h.postDelayed(unhide, min * 60_000L) }
 
     // ---------- helper tools ----------
     private fun battery(): Pair<Int, Boolean> {
@@ -299,7 +308,7 @@ class PetService : Service() {
         val mi = ActivityManager.MemoryInfo(); getSystemService(ActivityManager::class.java).getMemoryInfo(mi)
         val up = SystemClock.elapsedRealtime() / 3600000.0
         return "Battery $b%${if (chg) " (charging)" else ""}\nNet: ${net()}  IP: ${ip()}\n" +
-            "Storage: %.1f GB free\nRAM: %.1f / %.1f GB free\nUptime: %.1f h".format(s.availableBytes / 1e9, mi.availMem / 1e9, mi.totalMem / 1e9, up)
+            "Storage: %.1f GB free\nRAM: %.1f / %.1f GB free\nUptime: %.1f h".format(s.availableBytes / 1e9, mi.availMem / 1e9, mi.totalMem / 1e9, up) + "\n" + Jarvis.tokenLine(this)
     }
 
     private fun deviceInfo(): String =
@@ -326,6 +335,20 @@ class PetService : Service() {
 
     private fun launch(i: Intent) = startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
+    // ---------- Jarvis ----------
+    private val jv get() = prefs.getBoolean("jarvis", true)
+    private val listenRun = Runnable { openVoice() }
+    fun openVoice() = launch(Intent(this, VoiceActivity::class.java))
+    fun setJState(s: Int) { if (::pet.isInitialized) pet.jState = s }
+    private fun hud() = rounded(Color.argb(240, 8, 22, 38), Color.rgb(0, 229, 255))
+    private fun cInfo() = if (jv) Color.rgb(200, 250, 255) else Color.BLACK
+    private fun cItem() = if (jv) Color.rgb(0, 229, 255) else Color.rgb(0, 100, 200)
+    private fun styleBubble() {
+        bubble.setTextColor(if (jv) Color.rgb(200, 250, 255) else Color.BLACK)
+        bubble.background = if (jv) hud() else rounded(Color.WHITE)
+    }
+    private fun applyStyle() { pet.jarvis = jv; styleBubble(); menuBox.background = if (jv) hud() else rounded(Color.WHITE) }
+
     // ---------- menu ----------
     private fun bar(v: Float): String { val n = (v / 20f).toInt().coerceIn(0, 5); return "█".repeat(n) + "░".repeat(5 - n) }
 
@@ -335,10 +358,11 @@ class PetService : Service() {
 
     private fun showMenu(page: String) {
         menu.removeAllViews()
+        menuBox.background = if (jv) hud() else rounded(Color.WHITE)
         val maxW = (240 * dm.density).toInt()
-        fun info(t: String) = menu.addView(TextView(this).apply { this.text = t; setTextColor(Color.BLACK); textSize = 15f; setPadding(8, 8, 8, 12); maxWidth = maxW })
+        fun info(t: String) = menu.addView(TextView(this).apply { this.text = t; setTextColor(cInfo()); textSize = 15f; setPadding(8, 8, 8, 12); maxWidth = maxW })
         fun item(label: String, keep: Boolean = false, f: () -> Unit) = menu.addView(TextView(this).apply {
-            this.text = label; setTextColor(Color.rgb(0, 100, 200)); textSize = 16f; setPadding(8, 14, 8, 14); maxWidth = maxW
+            this.text = label; setTextColor(cItem()); textSize = 16f; setPadding(8, 14, 8, 14); maxWidth = maxW
             setOnClickListener { f(); if (!keep) closeMenu() }
         })
         fun open(label: String, action: String) = item(label) { launch(Intent(action)) }
@@ -442,7 +466,10 @@ class PetService : Service() {
                 toggle("💧 Water reminder (hourly)", "water", false)
                 toggle("🔔 Peek at notifications", "peek", true)
                 item("   ↳ Grant notification access") { launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                toggle("🚶 Walk around", "walk", true)
+                item("🤖 Skin: ${if (jv) "Jarvis orb" else "Pet"}", true) { prefs.edit().putBoolean("jarvis", !jv).apply(); applyStyle(); fall(); showMenu("opts") }
+                toggle("🔊 Jarvis speaks replies", "voice", true)
+                item("♿ Accessibility access (home/back/lock/screenshot)") { launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                toggle("🚶 Walk around (pet skin)", "walk", true)
                 toggle("🌙 Quiet hours 23:00–07:00 (pet sleeps)", "quiet", false)
                 item("👆 Double-tap: ${dblNames[prefs.getInt("dbl", 1).coerceIn(0, dblNames.size - 1)]}", true) {
                     prefs.edit().putInt("dbl", (prefs.getInt("dbl", 1) + 1) % dblNames.size).apply(); showMenu("opts")
@@ -453,11 +480,16 @@ class PetService : Service() {
             else -> {
                 val left = ((focusUntil - SystemClock.elapsedRealtime()) / 60000).toInt() + 1
                 val n = Util.notes(this).size
-                info("$petName · Lv $level (xp $xp)\nFood   ${bar(hunger)}\nJoy     ${bar(joy)}\nEnergy ${bar(energy)}" +
-                    (if (focusing()) "\n🎯 Focus: $left min left" else "") + (if (n > 0) "\n📝 $n open note(s)" else ""))
-                item("🍖 Feed") { feed() }
-                item("🎾 Play") { play() }
-                item(if (sleeping) "☀ Wake up" else "😴 Sleep") { setSleep(!sleeping) }
+                val extra = (if (focusing()) "\n🎯 Focus: $left min left" else "") + (if (n > 0) "\n📝 $n open note(s)" else "")
+                if (jv) info("Jarvis online · ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}\nBattery ${battery().first}%" + extra)
+                else info("$petName · Lv $level (xp $xp)\nFood   ${bar(hunger)}\nJoy     ${bar(joy)}\nEnergy ${bar(energy)}" + extra)
+                item("🎤 Ask Jarvis") { openVoice() }
+                item("📋 Daily briefing") { Jarvis.handle(this, "briefing") { r -> Jarvis.speak(this, r); say(r, 12000) } }
+                if (!jv) {
+                    item("🍖 Feed") { feed() }
+                    item("🎾 Play") { play() }
+                    item(if (sleeping) "☀ Wake up" else "😴 Sleep") { setSleep(!sleeping) }
+                }
                 item("📝 Notes & todos", true) { showMenu("notes") }
                 item("⏰ Reminders & focus", true) { showMenu("time") }
                 item("🚀 My apps", true) { showMenu("apps") }
@@ -481,7 +513,7 @@ class PetService : Service() {
     private val walk = object : Runnable {
         override fun run() {
             val onFloor = lp.y <= floor() + 2
-            val busy = !prefs.getBoolean("walk", true) || dragging || sleeping || focusing() || menuBox.visibility == View.VISIBLE || !onFloor || pet.mood == Mood.EAT || root.visibility != View.VISIBLE
+            val busy = jv || !prefs.getBoolean("walk", true) || dragging || sleeping || focusing() || menuBox.visibility == View.VISIBLE || !onFloor || pet.mood == Mood.EAT || root.visibility != View.VISIBLE
             if (busy) pet.walking = false
             else if (pauseLeft > 0) { pauseLeft--; pet.walking = false }
             else if (walkLeft <= 0) {
@@ -513,7 +545,7 @@ class PetService : Service() {
                 if (energy >= 100f && !q) setSleep(false)
             } else {
                 hunger = maxOf(0f, hunger - 0.15f); joy = maxOf(0f, joy - 0.10f); energy = maxOf(0f, energy - 0.06f)
-                if (energy < 10f) setSleep(true)
+                if (energy < 10f && !jv) setSleep(true)
             }
             if (focusUntil != 0L && !focusing()) { focusUntil = 0; addXp(10); say("Focus done! +10 xp 🎉", 8000) }
             when (pet.mood) {
@@ -537,7 +569,7 @@ class PetService : Service() {
                 lastWater = now; Util.notify(this@PetService, 5, "💧 Time to drink water"); if (!q) alert("💧 Drink some water!")
             }
             // needs
-            if (!sleeping && !focusing() && !q && now - lastCry > 120_000) {
+            if (!sleeping && !focusing() && !q && !jv && now - lastCry > 120_000) {
                 val msg = when {
                     hunger < 20f -> "Hungry... hold me, tap Feed."
                     joy < 20f -> "Bored! Play with me?"

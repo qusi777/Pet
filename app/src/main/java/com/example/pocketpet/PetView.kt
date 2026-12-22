@@ -23,6 +23,15 @@ class PetView(c: Context) : View(c) {
     var tint = Color.rgb(255, 183, 77)
         set(v) { field = v; body.color = v; invalidate() }
     var facing = 1
+    var jarvis = false
+        set(v) { field = v; invalidate() }
+    var jState = 0
+        set(v) { field = v; invalidate() }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(110f, 110f, 105f, intArrayOf(Color.argb(150, 0, 229, 255), Color.argb(0, 0, 229, 255)), floatArrayOf(0.3f, 1f), Shader.TileMode.CLAMP)
+    }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.rgb(0, 229, 255); strokeWidth = 5f; strokeCap = Paint.Cap.ROUND }
+    private val core = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(190, 250, 255) }
     var accessory = 0
         set(v) { field = v; invalidate() }
     var sizeF = 1f
@@ -51,11 +60,28 @@ class PetView(c: Context) : View(c) {
         postDelayed({ if (mood == Mood.LOVE) mood = Mood.HAPPY }, 1500)
     }
 
+    private fun drawOrb(c: Canvas) {
+        val cx = 110f; val cy = 110f + 4f * sin(phase)
+        val speed = when (jState) { 1 -> 3f; 2 -> 6f; 3 -> 2f; else -> 1f }
+        val talk = if (jState == 3) abs(sin(phase * 6)) else 0f
+        val pulse = 1f + (if (jState == 3) 0.08f * talk else 0.05f * sin(phase * (if (jState == 1) 3f else 1f)))
+        c.drawCircle(cx, cy, 105f * pulse, glowPaint)
+        ring.strokeWidth = 5f; ring.alpha = 255
+        c.drawCircle(cx, cy, 82f * pulse, ring)
+        ring.alpha = 140; c.drawCircle(cx, cy, 62f, ring)
+        ring.alpha = 255; ring.strokeWidth = 8f
+        val deg = phase * 57.2958f * speed
+        for (i in 0..2) c.drawArc(RectF(cx - 72, cy - 72, cx + 72, cy + 72), deg + i * 120f, 60f, false, ring)
+        ring.strokeWidth = 5f
+        c.drawCircle(cx, cy, (26f + 8f * talk) * pulse, core)
+    }
+
     override fun onMeasure(w: Int, h: Int) { val z = (100 * resources.displayMetrics.density * sizeF).toInt(); setMeasuredDimension(z, z) }
 
     override fun onDraw(c: Canvas) {
         val s = width / 220f
         c.scale(s, s)
+        if (jarvis) { drawOrb(c); return }
         val cx = 110f
         val cy = 140f - jump + (if (mood == Mood.SLEEPY) 3f else 6f) * sin(phase)
         val sq = 1f + 0.04f * sin(phase)
