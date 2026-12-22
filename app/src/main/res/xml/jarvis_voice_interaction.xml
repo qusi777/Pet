@@ -2,5 +2,4 @@
 <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:sessionService="com.example.pocketpet.JarvisVoiceInteractionSessionService"
     android:settingsActivity="com.example.pocketpet.MainActivity"
-    android:supportsAssist="false"
-    android:supportsLaunchFromKeyguard="false" />
+    android:supportsAssist="false" />
